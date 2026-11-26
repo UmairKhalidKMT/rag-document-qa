@@ -1,19 +1,34 @@
 import time
 from google.genai import errors
 
-RETRYABLE = {429, 500, 503, 504}
+TRANSIENT_SERVER_ERRORS = {500, 503, 504}
 
-def generate(client, contents, models=("gemini-3.8-flash", "gemini-flash-latest"), tries=4):
+
+def generate(
+    client,
+    contents,
+    config=None,
+    model: str = "gemini-3.8-flash",
+    tries: int = 3,
+):
     last = None
-    for model in models:
-        for attempt in range(tries):
-            try:
-                return client.models.generate_content(model=model, contents=contents)
-            except errors.APIError as e:
-                if e.code not in RETRYABLE:
-                    raise
-                last = e
-                time.sleep(2 ** attempt)  # 1s, 2s, 4s, 8s
+    for attempt in range(tries):
+        try:
+            return client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except errors.APIError as e:
+            # Don't spin on daily quota exhaustion (429 RESOURCE_EXHAUSTED)
+            if e.code == 429 and "RESOURCE_EXHAUSTED" in str(e):
+                raise RuntimeError(
+                    "Gemini daily request quota reached. Switch API key/project or retry after quota resets."
+                ) from e
+            if e.code not in TRANSIENT_SERVER_ERRORS:
+                raise
+            last = e
+            time.sleep(min(2**attempt, 4))
     if last is None:
-        raise RuntimeError("No models or attempts were provided")
+        raise RuntimeError("No attempts were executed")
     raise last
