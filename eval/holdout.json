@@ -1,0 +1,15 @@
+[
+  {"question": "How often must the kitchen exhaust ventilation filters be cleaned?", "answerable": true, "verified": true,
+   "expected": [{"file": "Generic Policy and Procedure Manual HIISafe_20240117_v1.pdf", "page": 38}]},
+  {"question": "What should a worker do first if they receive a telephone bomb threat?", "answerable": true, "verified": true,
+   "expected": [{"file": "Generic Policy and Procedure Manual HIISafe_20240117_v1.pdf", "page": 16}]},
+  {"question": "Who must be advised when an injury could require medical assistance or cause loss of time from work?", "answerable": true, "verified": true,
+   "expected": [{"file": "WHS_Accident_incidentReportingInvestigation.pdf", "page": 2}]},
+  {"question": "What must a contractor do when an incident happens on site?", "answerable": true, "verified": true,
+   "expected": [{"file": "WHS_Accident_incidentReportingInvestigation.pdf", "page": 3}]},
+
+  {"question": "What is the maximum number of hours a worker can work in a week?", "answerable": false, "expected": [], "check_words": ["per week", "maximum number of hours"]},
+  {"question": "What is the exposure limit for workplace noise?", "answerable": false, "expected": [], "check_words": ["noise", "decibel"]},
+  {"question": "What is the policy on mobile phone use while driving?", "answerable": false, "expected": [], "check_words": ["mobile phone", "driving"]},
+  {"question": "What vaccinations are required for kitchen staff?", "answerable": false, "expected": [], "check_words": ["vaccin", "immunis"]}
+]
