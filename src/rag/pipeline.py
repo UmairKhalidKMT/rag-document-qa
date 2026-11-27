@@ -17,7 +17,9 @@ load_dotenv()
 GEN_MODEL = os.environ.get("GEN_MODEL", "gemini-3.8-flash")
 PERSIST_DIR = os.environ.get("CHROMA_PERSIST_DIR", "chroma_db")
 COLLECTION_NAME = os.environ.get("CHROMA_COLLECTION_NAME", "documents_minilm")
-DISTANCE_THRESHOLD = float(os.environ.get("DISTANCE_THRESHOLD", "0.46"))
+DISTANCE_THRESHOLD = float(os.environ.get("DISTANCE_THRESHOLD", "0.52"))
+CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "500"))
+CHUNK_OVERLAP = int(os.environ.get("CHUNK_OVERLAP", "100"))
 
 
 class RAGPipeline:
@@ -25,7 +27,11 @@ class RAGPipeline:
         self,
         persist_dir: str = PERSIST_DIR,
         collection_name: str = COLLECTION_NAME,
+        chunk_size: int = CHUNK_SIZE,
+        overlap: int = CHUNK_OVERLAP,
     ):
+        self.chunk_size = chunk_size
+        self.overlap = overlap
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
             raise ValueError("GEMINI_API_KEY is missing from environment variables.")
@@ -59,13 +65,13 @@ class RAGPipeline:
             reader = PdfReader(str(file_path))
             for page_idx, page in enumerate(reader.pages, start=1):
                 page_text = page.extract_text() or ""
-                for chunk_idx, chunk in enumerate(self._chunk_text(page_text)):
+                for chunk_idx, chunk in enumerate(self._chunk_text(page_text, self.chunk_size, self.overlap)):
                     documents.append(chunk)
                     metadatas.append({"filename": file_path.name, "page": page_idx})
                     ids.append(f"{file_path.name}_p{page_idx}_c{chunk_idx}")
         elif suffix in {".txt", ".md"}:
             text = file_path.read_text(encoding="utf-8")
-            for chunk_idx, chunk in enumerate(self._chunk_text(text)):
+            for chunk_idx, chunk in enumerate(self._chunk_text(text, self.chunk_size, self.overlap)):
                 documents.append(chunk)
                 metadatas.append({"filename": file_path.name, "page": 1})
                 ids.append(f"{file_path.name}_p1_c{chunk_idx}")
