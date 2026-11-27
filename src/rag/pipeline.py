@@ -1,25 +1,23 @@
 import os
-import time
 from pathlib import Path
 from typing import Any, cast
 
 import chromadb
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 from dotenv import load_dotenv
 from google import genai
-from google.genai import errors, types
+from google.genai import types
 from pypdf import PdfReader
 
 from src.rag.llm import cached_generate
 
+
 load_dotenv()
 
-EMBED_MODEL = os.environ.get("EMBED_MODEL", "gemini-embedding-001")
 GEN_MODEL = os.environ.get("GEN_MODEL", "gemini-3.8-flash")
 PERSIST_DIR = os.environ.get("CHROMA_PERSIST_DIR", "chroma_db")
-COLLECTION_NAME = os.environ.get("CHROMA_COLLECTION_NAME", "documents")
-DISTANCE_THRESHOLD = float(os.environ.get("DISTANCE_THRESHOLD", "0.85"))
-EMBED_BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "50"))
-EMBED_TOKENS_PER_MIN = int(os.environ.get("EMBED_TOKENS_PER_MIN", "25000"))
+COLLECTION_NAME = os.environ.get("CHROMA_COLLECTION_NAME", "documents_minilm")
+DISTANCE_THRESHOLD = float(os.environ.get("DISTANCE_THRESHOLD", "0.46"))
 
 
 class RAGPipeline:
@@ -34,33 +32,11 @@ class RAGPipeline:
 
         self.client = genai.Client(api_key=api_key)
         self.chroma_client = chromadb.PersistentClient(path=persist_dir)
-        self.collection = self.chroma_client.get_or_create_collection(name=collection_name)
-
-    def _embed_texts(
-        self,
-        texts: list[str],
-        task_type: str,
-        batch_size: int = EMBED_BATCH_SIZE,
-    ) -> list[list[float]]:
-        if not texts:
-            return []
-
-        all_embeddings: list[list[float]] = []
-        for start in range(0, len(texts), batch_size):
-            batch = texts[start : start + batch_size]
-            response = self.client.models.embed_content(
-                model=EMBED_MODEL,
-                contents=batch,
-                config=types.EmbedContentConfig(task_type=task_type),
-            )
-            if not response.embeddings:
-                raise ValueError("Embedding API returned no embeddings.")
-            for item in response.embeddings:
-                if item.values is None:
-                    raise ValueError("Embedding API returned an embedding with no values.")
-                all_embeddings.append(item.values)
-
-        return all_embeddings
+        self.collection = self.chroma_client.get_or_create_collection(
+            name=collection_name,
+            embedding_function=cast(Any, DefaultEmbeddingFunction()),
+            metadata={"hnsw:space": "cosine"},
+        )
 
     @staticmethod
     def _chunk_text(text: str, chunk_size: int = 500, overlap: int = 100) -> list[str]:
@@ -75,12 +51,7 @@ class RAGPipeline:
             start += chunk_size - overlap
         return chunks
 
-    def ingest_file(
-        self,
-        file_path: Path,
-        batch_size: int = EMBED_BATCH_SIZE,
-        tokens_per_min: int = EMBED_TOKENS_PER_MIN,
-    ) -> int:
+    def ingest_file(self, file_path: Path) -> int:
         documents, metadatas, ids = [], [], []
         suffix = file_path.suffix.lower()
 
@@ -106,31 +77,15 @@ class RAGPipeline:
 
         done = set(self.collection.get(ids=ids)["ids"])
         todo = [i for i, id_ in enumerate(ids) if id_ not in done]
-
-        for s in range(0, len(todo), batch_size):
-            idx = todo[s : s + batch_size]
-            batch = [documents[i] for i in idx]
-            for attempt in range(10):
-                try:
-                    emb = self._embed_texts(batch, task_type="RETRIEVAL_DOCUMENT", batch_size=batch_size)
-                    break
-                except errors.ClientError as e:
-                    if e.code != 429:
-                        raise
-                    time.sleep(45)
-            else:
-                raise RuntimeError("Embedding quota exhausted. Rerun later; progress is saved.")
-
+        for s in range(0, len(todo), 100):
+            idx = todo[s : s + 100]
             self.collection.upsert(
                 ids=[ids[i] for i in idx],
-                documents=batch,
-                embeddings=cast(Any, emb),
+                documents=[documents[i] for i in idx],
                 metadatas=[metadatas[i] for i in idx],
             )
             print(f"{file_path.name}: {s + len(idx)}/{len(todo)}")
-            time.sleep(sum(len(t) for t in batch) / 4 / (tokens_per_min / 60))
-
-        return len(documents)
+        return len(todo)
 
     def ingest_directory(self, data_dir: str = "data") -> int:
         data_path = Path(data_dir)
@@ -143,9 +98,8 @@ class RAGPipeline:
         return total_chunks
 
     def retrieve(self, query: str, top_k: int = 3) -> list[dict]:
-        query_embedding = self._embed_texts([query], task_type="RETRIEVAL_QUERY")[0]
         results = self.collection.query(
-            query_embeddings=[query_embedding],
+            query_texts=[query],
             n_results=top_k,
             include=["documents", "metadatas", "distances"],
         )
