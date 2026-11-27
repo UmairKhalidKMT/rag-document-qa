@@ -19,7 +19,7 @@ Retrieval is evaluated on its own, without calling the LLM, so runs are fast and
 
 I kept 500/100. The gap is only 1 to 2 questions out of 17, so it is a modest advantage.
 
-*Threshold*: `DISTANCE_THRESHOLD=0.52`. The distance scores of answerable and absent questions overlap (worst answerable 0.50, closest absent 0.38), so the threshold is only a loose pre-filter. At 0.46 it blocked 7/8 absent questions but also wrongly blocked 2 real ones, so I chose 0.52 to keep all real questions. The prompt-level "I don't know" instruction is the main safeguard.
+*Threshold: DISTANCE_THRESHOLD=0.52*, chosen from the sweep below (500/100 setup). It keeps 17/17 answerable questions and blocks 5/8 absent ones, so 3 of 8 absent questions (38%) pass the filter and rely on the prompt-level "I don't know". I chose recall over precision: wrongly blocking a real question gives the user no answer at all. 0.52 is only about 0.02 above the worst answerable question (0.4992), so a new real question could be wrongly blocked. A value of 0.50 would block one more absent question but leaves almost no margin. The threshold was tuned on the same 25 questions, so see the holdout results for an unbiased check.
 
 *Limitations*
 - Small set (25 questions), so one question is worth about 6 points.

@@ -7,6 +7,7 @@ QUESTIONS_PATH = Path("eval/questions.json")
 RESULTS_PATH = Path("eval/day7_results.md")
 DATA_DIR = "data"
 KS = (3, 5)
+THRESHOLDS = [0.40, 0.44, 0.46, 0.48, 0.50, 0.52, 0.54, 0.56]
 
 # Each setup gets its own collection, so the two never mix.
 CONFIGS = [
@@ -59,11 +60,15 @@ def run_config(config: dict, questions: list[dict]) -> dict:
         "n_answerable": len(answerable),
         "n_absent": len(absent),
         "worst_answerable": worst_answerable,
+        "worst_question": answerable[best_answerable.index(worst_answerable)]["question"],
         "closest_absent": closest_absent,
         "gap": round(closest_absent - worst_answerable, 4),
         "kept": sum(d <= DISTANCE_THRESHOLD for d in best_answerable),
         "blocked": sum(d > DISTANCE_THRESHOLD for d in best_absent),
         "missed": missed,
+        "best_answerable": best_answerable,
+        "best_absent": best_absent,
+        "absent_detail": [(q["question"], d) for q, d in zip(absent, best_absent)],
     }
 
 
@@ -106,6 +111,20 @@ def main() -> None:
         if r["missed"]:
             lines.append("- Missed at k=5:")
             lines.extend(f"  - {q}" for q in r["missed"])
+        lines.append("")
+        lines.append("### Threshold sweep")
+        lines.append("| Threshold | Real kept | Absent blocked | Absent passing to the LLM |")
+        lines.append("|---|---|---|---|")
+        for t in THRESHOLDS:
+            kept = sum(d <= t for d in r["best_answerable"])
+            blocked = sum(d > t for d in r["best_absent"])
+            lines.append(f"| {t:.2f} | {kept}/{r['n_answerable']} | {blocked}/{r['n_absent']} | {r['n_absent'] - blocked} |")
+        lines.append("")
+        lines.append(f"### Absent questions at threshold {DISTANCE_THRESHOLD}")
+        for question, d in r["absent_detail"]:
+            verdict = "blocked" if d > DISTANCE_THRESHOLD else "PASSES to the LLM"
+            lines.append(f"- `{d}` {verdict}: {question}")
+        lines.append(f"- Worst answerable question: `{r['worst_answerable']}` ({r['worst_question']})")
         lines.append("")
 
     RESULTS_PATH.write_text("\n".join(lines), encoding="utf-8")
