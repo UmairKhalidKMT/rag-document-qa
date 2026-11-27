@@ -10,9 +10,13 @@ from google.genai import types
 from pypdf import PdfReader
 
 from src.rag.llm import cached_generate
+import logging
+
 
 
 load_dotenv()
+
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 GEN_MODEL = os.environ.get("GEN_MODEL", "gemini-3.8-flash")
 PERSIST_DIR = os.environ.get("CHROMA_PERSIST_DIR", "chroma_db")
@@ -148,11 +152,10 @@ class RAGPipeline:
         response = cached_generate(
             self.client,
             prompt=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.0,
-            ),
-            model=GEN_MODEL,
+            config=cast(Any, {
+                "system_instruction": system_instruction,
+                "temperature": 0.0,
+            }),
         )
 
         answer = response.strip()
