@@ -96,7 +96,7 @@ async def ingest_pdf(file: UploadFile = File(...)) -> IngestResponse:
     return IngestResponse(
         filename=safe_name,
         chunks_ingested=chunks,
-        message="PDF ingested successfully.",
+        message="PDF ingested successfully." if chunks else "Already indexed; nothing new to add.",
     )
 
 

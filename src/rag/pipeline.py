@@ -83,7 +83,7 @@ class RAGPipeline:
             raise ValueError(f"Unsupported file type: {suffix}")
 
         if not documents:
-            return 0
+            raise ValueError("No extractable text found in PDF (it may be a scanned image without OCR).")
 
         done = set(self.collection.get(ids=ids)["ids"])
         todo = [i for i, id_ in enumerate(ids) if id_ not in done]

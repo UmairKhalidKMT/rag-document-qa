@@ -1,0 +1,10 @@
+.env
+.venv/
+.git/
+chroma_db/
+.cache/
+data/
+__pycache__/
+.pytest_cache/
+.vscode/
+data_unused/
