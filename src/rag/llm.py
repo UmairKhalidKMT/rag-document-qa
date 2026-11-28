@@ -1,52 +1,22 @@
 import hashlib
 import json
-import pathlib
 import os
+import pathlib
 import time
 
 from google.genai import errors
 
 CACHE_DIR = pathlib.Path(".cache/llm")
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
-TRANSIENT_SERVER_ERRORS = {500, 503, 504}
 
 
-DEFAULT_GEN_MODEL = os.getenv("GEN_MODELS", "gemini-3.1-flash-lite").split(",")[0].strip()
-
-
-def generate(
-    client,
-    contents,
-    config=None,
-    model: str = DEFAULT_GEN_MODEL,
-    tries: int = 3,
-):
-    last = None
-    for attempt in range(tries):
-        try:
-            return client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=config,
-            )
-        except errors.APIError as e:
-            if e.code == 429 and "RESOURCE_EXHAUSTED" in str(e):
-                raise RuntimeError(
-                    "Gemini daily request quota reached. Switch API key/project or retry after quota resets."
-                ) from e
-            if e.code not in TRANSIENT_SERVER_ERRORS:
-                raise
-            last = e
-            if attempt + 1 < tries:
-                time.sleep(min(2**attempt, 4))
-    if last is None:
-        raise RuntimeError("No attempts were executed")
-    raise last
+def _cfg(config, name):
+    return config.get(name) if isinstance(config, dict) else getattr(config, name, None)
 
 
 def _make_cache_key(prompt: str, model: str, config=None) -> str:
-    system_instruction = getattr(config, "system_instruction", None) if config else None
-    temperature = getattr(config, "temperature", None) if config else None
+    system_instruction = _cfg(config, "system_instruction")
+    temperature = _cfg(config, "temperature")
     payload = json.dumps(
         {
             "prompt": prompt,
@@ -62,7 +32,7 @@ def _make_cache_key(prompt: str, model: str, config=None) -> str:
 def cached_generate(client, prompt, config=None, tries=2):
     models = [
         m.strip()
-        for m in os.getenv("GEN_MODELS", "gemini-2.5-flash").split(",")
+        for m in os.getenv("GEN_MODELS", "gemini-3.1-flash-lite").split(",")
         if m.strip()
     ]
     last = None

@@ -1,17 +1,19 @@
-from pathlib import Path
+import logging
+import os
+import secrets
 import shutil
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-from src.rag.pipeline import DISTANCE_THRESHOLD, GEN_MODEL, RAGPipeline
+
+from src.rag.pipeline import DISTANCE_THRESHOLD, RAGPipeline
+
+logger = logging.getLogger("rag.api")
 
 DATA_DIR = Path("data")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-app = FastAPI(
-    title="RAG Document QA Service",
-    version="0.1.0",
-    description="Grounded document ingestion and question answering with ChromaDB and Gemini.",
-)
 
 pipeline: RAGPipeline | None = None
 
@@ -23,7 +25,35 @@ def get_pipeline() -> RAGPipeline:
     return pipeline
 
 
-# Pydantic Models 
+def require_ingest_key(x_api_key: str | None = Header(default=None)) -> None:
+    expected = os.getenv("INGEST_API_KEY")
+    if not expected:
+        return  # local dev: no key configured
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        rag = get_pipeline()
+        if rag.collection.count() == 0 and Path("demo_data").exists():
+            rag.ingest_directory("demo_data")
+    except Exception:
+        logger.exception("Startup seeding failed")
+    yield
+
+
+app = FastAPI(
+    title="RAG Document QA Service",
+    version="0.1.0",
+    description="Grounded document ingestion and question answering with ChromaDB and Gemini.",
+    lifespan=lifespan,
+)
+
+
+# Pydantic Models
+
 
 class HealthResponse(BaseModel):
     status: str
@@ -53,19 +83,25 @@ class QueryResponse(BaseModel):
     status: str = "ok"
     message: str | None = None
 
-#  Endpoints
+
+# Endpoints
+
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     try:
         rag = get_pipeline()
         chunk_count = rag.collection.count()
-        return HealthResponse(status="ok", model=GEN_MODEL, indexed_chunks=chunk_count)
+        return HealthResponse(
+            status="ok",
+            model=os.getenv("GEN_MODELS", "not configured"),
+            indexed_chunks=chunk_count,
+        )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Service unhealthy: {exc}") from exc
 
 
-@app.post("/ingest", response_model=IngestResponse)
+@app.post("/ingest", response_model=IngestResponse, dependencies=[Depends(require_ingest_key)])
 async def ingest_pdf(file: UploadFile = File(...)) -> IngestResponse:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Uploaded file must have a filename.")
@@ -86,12 +122,6 @@ async def ingest_pdf(file: UploadFile = File(...)) -> IngestResponse:
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
     finally:
         await file.close()
-
-    if chunks == 0:
-        raise HTTPException(
-            status_code=422,
-            detail="No extractable text found in PDF (it may be a scanned image without OCR).",
-        )
 
     return IngestResponse(
         filename=safe_name,
@@ -119,7 +149,7 @@ def query_docs(payload: QueryRequest) -> QueryResponse:
 
     sources = [
         SourceItem(filename=src["filename"], page=src["page"])
-        for src in { (c["filename"], c["page"]): c for c in chunks }.values()
+        for src in {(c["filename"], c["page"]): c for c in chunks}.values()
     ]
 
     best_distance = chunks[0]["distance"] if chunks else None
@@ -138,10 +168,11 @@ def query_docs(payload: QueryRequest) -> QueryResponse:
             sources=[SourceItem(**src) for src in result["sources"]],
             status="ok",
         )
-    except Exception as exc:
+    except Exception:
+        logger.exception("LLM generation failed")
         return QueryResponse(
             answer=None,
             sources=sources,
             status="degraded",
-            message=f"LLM generation unavailable ({exc}); returning retrieved sources only.",
+            message="LLM temporarily unavailable; returning retrieved sources only.",
         )

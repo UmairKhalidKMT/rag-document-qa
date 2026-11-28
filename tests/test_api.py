@@ -17,6 +17,10 @@ class FakeRag:
 def client(monkeypatch, **kw):
     monkeypatch.setattr(m, "get_pipeline", lambda: FakeRag(**kw))
     return TestClient(m.app)
+def test_ingest_requires_key(monkeypatch):
+    monkeypatch.setenv("INGEST_API_KEY", "secret")
+    r = client(monkeypatch).post("/ingest", files={"file": ("a.pdf", b"%PDF-1.4", "application/pdf")})
+    assert r.status_code == 401
 
 def test_health(monkeypatch):
     assert client(monkeypatch).get("/health").status_code == 200
