@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from src.rag.pipeline import DISTANCE_THRESHOLD, RAGPipeline
@@ -51,6 +52,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
 
 # Pydantic Models
 
@@ -67,9 +75,20 @@ class IngestResponse(BaseModel):
     message: str
 
 
+class DocumentItem(BaseModel):
+    filename: str
+    chunks: int
+    indexed_pages: int
+
+
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=1000, description="Question to ask about ingested documents")
     top_k: int = Field(default=3, ge=1, le=10, description="Number of retrieved chunks to use as context")
+    filename: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Optional: only search this indexed document.",
+    )
 
 
 class SourceItem(BaseModel):
@@ -99,6 +118,15 @@ def health() -> HealthResponse:
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Service unhealthy: {exc}") from exc
+
+
+@app.get("/documents", response_model=list[DocumentItem])
+def list_documents() -> list[DocumentItem]:
+    try:
+        return [DocumentItem(**d) for d in get_pipeline().list_documents()]
+    except Exception as exc:
+        logger.exception("Listing documents failed")
+        raise HTTPException(status_code=503, detail="Could not list documents.") from exc
 
 
 @app.post("/ingest", response_model=IngestResponse, dependencies=[Depends(require_ingest_key)])
@@ -135,6 +163,7 @@ def query_docs(payload: QueryRequest) -> QueryResponse:
     cleaned_question = payload.question.strip()
     if not cleaned_question:
         raise HTTPException(status_code=400, detail="Question cannot be blank.")
+    filename = (payload.filename or "").strip() or None
 
     rag = get_pipeline()
     if rag.collection.count() == 0:
@@ -142,8 +171,12 @@ def query_docs(payload: QueryRequest) -> QueryResponse:
             status_code=503,
             detail="Index is empty. Ingest documents first.",
         )
+    if filename and not rag.has_document(filename):
+        raise HTTPException(status_code=404, detail=f"Document not found: {filename}")
+
+    scope = {"filename": filename} if filename else {}
     try:
-        chunks = rag.retrieve(query=cleaned_question, top_k=payload.top_k)
+        chunks = rag.retrieve(query=cleaned_question, top_k=payload.top_k, **scope)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Retrieval failed: {exc}") from exc
 
@@ -163,6 +196,13 @@ def query_docs(payload: QueryRequest) -> QueryResponse:
 
     try:
         result = rag.generate_answer(query=cleaned_question, retrieved_chunks=chunks)
+        if result["answer"] == "I don't know.":
+            return QueryResponse(
+                answer="I don't know.",
+                sources=[],
+                status="abstained",
+                message="The model found no answer in the retrieved context.",
+            )
         return QueryResponse(
             answer=result["answer"],
             sources=[SourceItem(**src) for src in result["sources"]],

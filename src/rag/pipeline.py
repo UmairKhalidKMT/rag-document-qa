@@ -106,13 +106,33 @@ class RAGPipeline:
             if file_path.is_file() and file_path.suffix.lower() in {".pdf", ".txt", ".md"}:
                 total_chunks += self.ingest_file(file_path)
         return total_chunks
+    
+    def has_document(self, filename: str) -> bool:
+        found = self.collection.get(where={"filename": filename}, limit=1)
+        return bool(found["ids"])
 
-    def retrieve(self, query: str, top_k: int = 3) -> list[dict]:
-        results = self.collection.query(
-            query_texts=[query],
-            n_results=top_k,
-            include=["documents", "metadatas", "distances"],
-        )
+    def list_documents(self) -> list[dict]:
+        data = self.collection.get(include=["metadatas"])
+        docs: dict[str, dict] = {}
+        for meta in data["metadatas"] or []:
+            name = str(meta.get("filename", "unknown"))
+            entry = docs.setdefault(name, {"filename": name, "chunks": 0, "pages": set()})
+            entry["chunks"] += 1
+            entry["pages"].add(meta.get("page", 1))
+        return [
+            {"filename": d["filename"], "chunks": d["chunks"], "indexed_pages": len(d["pages"])}
+            for d in sorted(docs.values(), key=lambda d: d["filename"])
+        ]
+
+    def retrieve(self, query: str, top_k: int = 3, filename: str | None = None) -> list[dict]:
+        query_args: dict[str, Any] = {
+            "query_texts": [query],
+            "n_results": top_k,
+            "include": ["documents", "metadatas", "distances"],
+        }
+        if filename:
+            query_args["where"] = {"filename": filename}
+        results = self.collection.query(**query_args)
 
         docs = results["documents"][0] if results["documents"] else []
         metas = results["metadatas"][0] if results["metadatas"] else []
@@ -172,6 +192,6 @@ class RAGPipeline:
 
         return {"answer": answer, "sources": sources}
 
-    def ask(self, query: str, top_k: int = 3) -> dict:
-        chunks = self.retrieve(query=query, top_k=top_k)
+    def ask(self, query: str, top_k: int = 3, filename: str | None = None) -> dict:
+        chunks = self.retrieve(query=query, top_k=top_k, filename=filename)
         return self.generate_answer(query=query, retrieved_chunks=chunks)
